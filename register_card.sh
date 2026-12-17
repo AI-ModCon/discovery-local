@@ -25,6 +25,10 @@ IDEMPOTENCY_KEY="${IDEMPOTENCY_KEY:-}"
 }
 REGISTRY="${REGISTRY_URL:-http://localhost:18100}"
 ENGINE="${ENGINE_URL:-http://localhost:18000}"
+# Who the registry records as the card's owner, and the only account allowed to
+# replace or delete it later. On the cluster Kong sets this header from the
+# signed-in user; here nothing does, and the registry answers 401 without it.
+ACTOR="${XCARD_ACTOR:-local-dev}"
 
 [ -n "${CARD}" ] || { echo "usage: $0 <card.md>" >&2; exit 2; }
 [ -f "${CARD}" ] || { echo "No such file: ${CARD}" >&2; exit 2; }
@@ -60,6 +64,7 @@ body="$(mktemp)"; trap 'rm -f "${body}"' EXIT
 code="$(curl -sS -o "${body}" -w '%{http_code}' -X POST \
   "${REGISTRY}/api/current/registry/${subtype}" \
   -H "Idempotency-Key: ${IDEMPOTENCY_KEY}" \
+  -H "x-amsc-user: ${ACTOR}" \
   -H "Content-Type: text/vnd.genesis.${media}+markdown" \
   --data-binary @"${CARD}")"
 

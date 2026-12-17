@@ -38,6 +38,10 @@ from genesis.knowledge._seed_state import seed_operation
 CORPUS = Path(os.environ.get("SEED_CORPUS", "/app/cards/xcard"))
 LIMIT = int(os.environ.get("SEED_LIMIT", "0"))
 REGISTRY_URL = os.environ.get("XCARD_REGISTRY_URL", "http://registry:8000")
+# The registry takes the acting identity from an x-amsc-user header that Kong
+# injects on the cluster, and refuses the write without it. Nothing injects it
+# here, so the corpus is seeded as this identity, which then owns those cards.
+REGISTRY_ACTOR = os.environ.get("XCARD_REGISTRY_ACTOR", "local-dev").strip()
 READY_ATTEMPTS = 60
 FORCE = os.environ.get("SEED_FORCE", "") not in ("", "0", "false", "False")
 
@@ -123,7 +127,9 @@ async def main() -> int:
         print(f"no cards under {CORPUS}; nothing to seed", file=sys.stderr)
         return 0
 
-    client = XCardRegistryApiClient(RegistryApiConfig(base_url=REGISTRY_URL))
+    client = XCardRegistryApiClient(
+        RegistryApiConfig(base_url=REGISTRY_URL, actor=REGISTRY_ACTOR)
+    )
     async with client:
         if not await wait_for_registry(client):
             print(f"registry at {REGISTRY_URL} never became ready", file=sys.stderr)

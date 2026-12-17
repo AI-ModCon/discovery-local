@@ -7,6 +7,7 @@
 # Register it with:
 #   curl -X POST http://localhost:18100/api/current/registry/agent_card \
 #   -H "Idempotency-Key: $IDEMPOTENCY_KEY" \
+#   -H "x-amsc-user: ${XCARD_ACTOR:-local-dev}" \
 #     -H "Content-Type: text/vnd.genesis.agent-card+markdown" \
 #     --data-binary @agent_card.md
 # ---------------------------------------------------------------------------
