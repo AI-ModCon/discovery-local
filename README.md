@@ -105,6 +105,42 @@ the model and the seeding, expect several minutes before the UI answers. Then:
 Stop with `docker compose down`. Add `-v` to also discard the registry's
 storage and start from an empty bucket.
 
+## Who you are
+
+There is no login screen, and nothing to sign in to. On the cluster the AmSC
+gateway signs you in before the engine is reachable and passes your identity
+through; on a laptop there is no gateway, so one environment variable stands in
+for it:
+
+```
+GENESIS_DEV_PRINCIPAL=local-dev
+```
+
+Compose sets that for you. It is worth knowing about for two reasons. The
+engine has **no anonymous fallback** -- blank it and every request answers 401.
+And whatever it is set to becomes the **owner** of every card you register:
+the registry lets the owner replace or delete a card and refuses everyone else,
+so if you change it, cards you registered under the old name are no longer
+yours to edit.
+
+The registry learns that identity from an `x-amsc-user` header. `register_card.sh`
+and the engine both send it. If you call the registry with your own `curl`, send
+it too, or you get:
+
+```
+401 An authenticated registry identity is required.
+```
+
+For the assistant and anything else that reasons, add your MAG token:
+
+```
+ANTHROPIC_AUTH_TOKEN=...
+```
+
+Put it in `.env` next to `compose.yaml`, or export it in the shell you run
+compose from, then `docker compose up -d` again. Search, browsing and card
+registration all work without it.
+
 ## The hackathon's own documents
 
 The agenda and the welcome packet ship as cards, so the assistant answers the
@@ -162,11 +198,13 @@ Set these in the environment or a `.env` file next to `compose.yaml`.
 | | |
 |---|---|
 | `UI_PORT`, `API_PORT`, `REGISTRY_PORT` | change ports on a clash |
+| `GENESIS_DEV_PRINCIPAL` | who you are signed in as, default `local-dev`; also the owner of anything you register |
+| `ANTHROPIC_AUTH_TOKEN` | your MAG token, for the assistant and anything else that reasons |
 | `SEED_LIMIT` | seed only the first N cards, for a faster start |
 | `GENESIS_LOG_LEVEL` | `DEBUG` to see the sync in detail |
 | `GENESIS_SEARCH_MIN_SCORE` | search relevance floor, default `0.55`; `0` returns everything ranked |
 | `EMBEDDING_PROVIDER` | `stub` skips the model download, at the cost of semantic search |
-| `GENESIS_AMSC_BASE_URL` | a different MAG deployment for everyone on this engine; a user can override it in Settings |
+| `GENESIS_AMSC_BASE_URL` | a different MAG deployment, if your token was issued somewhere other than the default |
 | `GENESIS_ARGO_BASE_URL`, `GENESIS_ALCF_BASE_URL` | where your own Argo or ALCF proxy listens, if not on the host |
 | `OPENSEARCH_MEMORY_LOCK`, `OPENSEARCH_MEMLOCK_ULIMIT` | `false` and `67108864` on rootless Podman, which cannot lock memory |
 
@@ -193,7 +231,9 @@ of whichever one is unhappy, for example `docker compose logs opensearch`.
 | `port is already allocated` | Something else holds 15173, 18000 or 18100. Override it under Knobs. |
 | `api` never becomes healthy, `ui` refuses to start | `ui` waits on `api` by design. The cause is in `docker compose logs api`. |
 | Search returns far too much, or nothing semantic works | The embedding model did not download. Check `docker compose logs api` for the fetch. |
-| The canvas assistant says no model is configured | Expected. Add a key under Settings then LLM Providers. |
+| The canvas assistant says no model is configured | No MAG token. Put `ANTHROPIC_AUTH_TOKEN` in `.env` and run `docker compose up -d` again. |
+| Everything answers `401`, or the UI says it is not signed in | `GENESIS_DEV_PRINCIPAL` is empty. There is no anonymous fallback. |
+| The registry answers `401 An authenticated registry identity is required` | A request reached it without an `x-amsc-user` header. See "Who you are". |
 | `CERTIFICATE_VERIFY_FAILED ... self-signed certificate in certificate chain` | Your network inspects TLS. See "Behind a TLS-inspecting proxy". |
 
 ## Behind a TLS-inspecting proxy
@@ -252,6 +292,7 @@ with a trailing `\`.
 IDEMPOTENCY_KEY="my-agent-card-first-try"
 curl -X POST http://localhost:18100/api/current/registry/agent_card \
   -H "Idempotency-Key: ${IDEMPOTENCY_KEY}" \
+  -H "x-amsc-user: ${XCARD_ACTOR:-local-dev}" \
   -H "Content-Type: text/vnd.genesis.agent-card+markdown" \
   --data-binary @my-agent-card.md
 ```

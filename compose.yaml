@@ -41,6 +41,16 @@ services:
       retainFilesOnExit: "true"
     volumes:
       - s3-data:/data
+    # Seeding asks the bucket whether it has already run, and refuses to invent
+    # fresh keys when it cannot get an answer. s3mock is a JVM and takes a few
+    # seconds to listen, so without this the seed job raced it and the whole
+    # stack came up with an empty corpus -- on a cold start, the common case.
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z localhost 9090 || exit 1"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
     networks: [genesis-local]
 
   # ----------------------------------------------------------------- search --
@@ -147,9 +157,13 @@ services:
     image: ${GENESIS_API_IMAGE:-genesis-discovery-api:local}
     depends_on:
       registry: {condition: service_started}
+      s3: {condition: service_healthy}
     environment:
-      GENESIS_SETTINGS_SECRET: local-only
       XCARD_REGISTRY_URL: http://registry:8000
+      # The corpus is owned by the same local identity the engine runs as, so
+      # you can replace a seeded card afterwards rather than being locked out
+      # of it. See the api service for what this header is.
+      XCARD_REGISTRY_ACTOR: "${GENESIS_DEV_PRINCIPAL:-local-dev}"
       SEED_CORPUS: /app/cards/xcard
       SEED_STATE_PATH: /seed-state/operations.json
       SEED_LIMIT: ${SEED_LIMIT:-0}
@@ -199,7 +213,6 @@ services:
       seed: {condition: service_completed_successfully}
       opensearch: {condition: service_healthy}
     environment:
-      GENESIS_SETTINGS_SECRET: ${GENESIS_SETTINGS_SECRET:-local-only}
       # Read cards from the registry's bucket rather than the bundled corpus,
       # so anything registered here is what search returns.
       GENESIS_CARD_SOURCE: registry
@@ -211,8 +224,17 @@ services:
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-xcard-local-secret-key}
       # Where the engine writes new cards.
       XCARD_REGISTRY_URL: http://registry:8000
-      GLOBUS_AUTH_ENABLED: "false"
+      # And who it writes them as. The registry takes the actor from an
+      # x-amsc-user header that Kong injects on the cluster, and refuses the
+      # request when it is missing -- on reads as well as writes. There is no
+      # Kong here, so the engine sends this instead. It becomes the Card Owner.
+      XCARD_REGISTRY_ACTOR: "${GENESIS_DEV_PRINCIPAL:-local-dev}"
+      # Who you are. On the cluster Kong signs the user in and the engine reads
+      # the identity it injects (GENESIS_GATEWAY_AUTH=true). There is no gateway
+      # here and no anonymous fallback, so without this the api answers 401 to
+      # everything and the UI shows a page saying exactly that.
       GENESIS_GATEWAY_AUTH: "false"
+      GENESIS_DEV_PRINCIPAL: "${GENESIS_DEV_PRINCIPAL:-local-dev}"
       # Use the real search backend rather than the in-memory token index.
       # The AmSC Data Catalog is not reachable from a laptop and has nothing
       # to authenticate against here. Left on, the assistant spends turns
@@ -229,11 +251,18 @@ services:
       # The model downloads once (~130MB) into the engine-data volume.
       EMBEDDING_PROVIDER: fastembed
       GENESIS_EMBED_CACHE: /app/data/fastembed
-      # Per-user settings, including each user's encrypted LLM API key, live
-      # here rather than in the container's home directory, which is not on a
-      # volume. Without this a user pastes a key, runs 'compose down', and the
-      # key is gone.
+      # Per-user settings (model choice and the like) live here rather than in
+      # the container's home directory, which is not on a volume, so they
+      # survive 'compose down'. Tokens are no longer among them: the engine
+      # stopped storing credentials, and the settings page that used to accept
+      # one is gone.
       GENESIS_SETTINGS_DB: /app/data/user_settings.db
+      # Your MAG token, for the assistant and anything else that reasons. On the
+      # cluster the gateway passes the caller's token through; locally this is
+      # the only way in, so leave it empty and the assistant stays unavailable
+      # while search and browsing still work. Put it in .env, or export it in
+      # the shell you run compose from.
+      ANTHROPIC_AUTH_TOKEN: "${ANTHROPIC_AUTH_TOKEN:-}"
       # Argo and ALCF are reached through a proxy the user runs themselves. The
       # registry defaults point at localhost, which inside a container means the
       # container, not the user's machine. Redirect both to the host.
@@ -272,7 +301,9 @@ services:
     depends_on:
       api: {condition: service_healthy}
     ports:
-      - "127.0.0.1:${UI_PORT:-15173}:80"
+      # 8080, not 80: the image runs nginx-unprivileged as a non-root user,
+      # which cannot bind a privileged port.
+      - "127.0.0.1:${UI_PORT:-15173}:8080"
     networks: [genesis-local]
     # The UI's nginx proxies /api to the host named "api", so that service
     # name is load-bearing.

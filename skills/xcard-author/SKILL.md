@@ -140,6 +140,7 @@ The registry is the real validator. Ask it before you commit to anything:
 
 ```bash
 curl -s -X POST http://localhost:18100/api/current/registry/agent_card \
+  -H "x-amsc-user: ${XCARD_ACTOR:-local-dev}" \
   -H "Content-Type: text/vnd.genesis.agent-card+markdown" \
   --data-binary @my-agent.md -w '\nHTTP %{http_code}\n'
 ```
